@@ -1,0 +1,64 @@
+name: Build Rust WASM & Deploy XXIII to GitHub Pages
+
+on:
+  push:
+    branches: ["main"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: "pages"
+  cancel-in-progress: false
+
+jobs:
+  build-and-deploy:
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust + wasm32 target
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+
+      - name: Compile Rust WebAssembly art engine
+        run: cargo build --release --target wasm32-unknown-unknown
+
+      - name: Assemble exhibition dist/ & auto-index photos
+        run: |
+          mkdir -p dist/shaders dist/photos
+          cp target/wasm32-unknown-unknown/release/art_engine.wasm dist/art_engine.wasm
+          cp index.html gallery.css engine.js sound.js config.json favicon.svg dist/
+          cp shaders/*.glsl dist/shaders/
+          cp -r photos/. dist/photos/ || true
+          python3 - <<'PY'
+          import json, os
+          exts = ('.jpg', '.jpeg', '.png', '.webp', '.avif')
+          files = sorted(
+              f for f in os.listdir('dist/photos')
+              if f.lower().endswith(exts) and not f.startswith('.')
+          )
+          with open('dist/photos/manifest.json', 'w') as fp:
+              json.dump(files, fp, indent=2)
+          print(f"Indexed {len(files)} exhibition photos: {files}")
+          PY
+
+      - name: Configure GitHub Pages
+        uses: actions/configure-pages@v5
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist
+
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
